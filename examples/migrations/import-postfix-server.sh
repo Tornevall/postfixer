@@ -438,7 +438,7 @@ install_modular() {
 
     if command -v spamassassin >/dev/null 2>&1; then
         configure_spamassassin_network_checks
-        reload_spamassassin_network_checks
+        restart_spamassassin_network_checks
     fi
 
     cat > "$manifest" <<EOF_MANIFEST

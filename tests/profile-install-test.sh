@@ -173,7 +173,7 @@ run_profile_install() {
     assert_log_contains "$log_file" "postconf -P smtp/inet/content_filter=spamassassin"
     assert_log_contains "$log_file" "postconf -P submission/inet/content_filter=spamassassin"
     grep -Fqx 'ENABLED=1' "${run_dir}/spamassassin.defaults" || fail "spamd was not enabled"
-    grep -Fqx 'OPTIONS="--create-prefs --max-children 5 --helper-home-dir -i 127.0.0.1"' "${run_dir}/spamassassin.defaults" || \
+    grep -Fqx 'OPTIONS="--create-prefs --max-children 5 --helper-home-dir -i 127.0.0.1 --default-user=debian-spamd"' "${run_dir}/spamassassin.defaults" || \
         fail "spamd was not restricted to loopback"
 
     if [[ "$role" == inout ]]; then

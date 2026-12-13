@@ -371,13 +371,7 @@ configure_spamassassin_node() {
 
     log "Configuring local SpamAssassin with spamd hosts: ${POSTFIXER_SPAMD_HOSTS}"
 
-    if [[ -n "$SPAMASSASSIN_DEFAULTS" ]]; then
-        defaults_file="$SPAMASSASSIN_DEFAULTS"
-    elif [[ -e /etc/default/spamd ]]; then
-        defaults_file=/etc/default/spamd
-    else
-        defaults_file=/etc/default/spamassassin
-    fi
+    defaults_file="$(spamassassin_defaults_file)"
 
     install -d -m 0755 "$(dirname "$defaults_file")"
     touch "$defaults_file"

@@ -76,7 +76,7 @@ cat > "$tmp/mock-bin/systemctl" <<'EOF_SYSTEMCTL'
 #!/usr/bin/env bash
 case "$*" in
     'is-active --quiet spamd.service') exit 0 ;;
-    'reload-or-restart spamd.service') touch "$TEST_SPAMD_RELOADED" ;;
+    'restart spamd.service') touch "$TEST_SPAMD_RELOADED" ;;
     *) exit 1 ;;
 esac
 EOF_SYSTEMCTL
@@ -84,6 +84,8 @@ chmod +x "$tmp/mock-bin/"*
 export POSTFIXER_SPAMASSASSIN_CONFIG_DIR="$tmp/etc/spamassassin"
 export POSTFIXER_SPAMASSASSIN_STATE_DIR="$tmp/spamd"
 export TEST_SPAMD_RELOADED="$tmp/spamd-reloaded"
+export SPAMASSASSIN_DEFAULTS="$tmp/spamd.defaults"
+printf 'OPTIONS="--max-children 3 --local"\n' > "$SPAMASSASSIN_DEFAULTS"
 mkdir -p "$POSTFIXER_SPAMASSASSIN_CONFIG_DIR" "$POSTFIXER_SPAMASSASSIN_STATE_DIR/.pyzor"
 printf 'existing.example:24441\n' > "$POSTFIXER_SPAMASSASSIN_STATE_DIR/.pyzor/servers"
 legacy_razor="$POSTFIXER_SPAMASSASSIN_CONFIG_DIR/local-razor-postfixer.cf"
@@ -107,6 +109,7 @@ grep -Fxq "razor_config $POSTFIXER_SPAMASSASSIN_STATE_DIR/.razor/razor-agent.con
 grep -Fxq "pyzor_options --homedir $POSTFIXER_SPAMASSASSIN_STATE_DIR/.pyzor" "$checks"
 grep -Fxq 'razor_config /root/old/.razor/razor-agent.conf' "$legacy_razor"
 grep -Fxq 'existing.example:24441' "$POSTFIXER_SPAMASSASSIN_STATE_DIR/.pyzor/servers"
+grep -Fxq 'OPTIONS="--max-children 3 --local --default-user=debian-spamd"' "$SPAMASSASSIN_DEFAULTS"
 [[ -f "$TEST_SPAMD_RELOADED" ]] || fail "migrated SpamAssassin service was not reloaded"
 razor_config="$POSTFIXER_SPAMASSASSIN_STATE_DIR/.razor/razor-agent.conf"
 printf '# target-local Razor setting\n' >> "$razor_config"
@@ -119,6 +122,7 @@ bash "$importer" --install-modular >> "$tmp/import.log" 2>&1
 grep -qx 'target.example' "$active_rules" || fail "migration overwrote target whitelist"
 cmp "$IMPORT_TARGET/postgrey/whitelist_clients.local" "$shared_rules"
 grep -Fxq '# target-local Razor setting' "$razor_config"
+grep -Fxq 'OPTIONS="--max-children 3 --local --default-user=debian-spamd"' "$SPAMASSASSIN_DEFAULTS"
 
 # Missing source rules clear stale staging instead of reusing an earlier whitelist.
 : > "$POSTGREY_FIXTURE"

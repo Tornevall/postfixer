@@ -744,7 +744,7 @@ maintenance_action() {
             deploy_courier_certificate
             rebuild_postfix_maps
             postfix check
-            reload_spamassassin_network_checks
+            restart_spamassassin_network_checks
             systemctl restart opendkim.service
             systemctl reload postfix.service
             ;;
