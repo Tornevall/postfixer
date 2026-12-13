@@ -28,6 +28,7 @@ POSTFIXER_SOURCE_ROOT="$(cd -- "${MIGRATION_SCRIPT_DIR}/../.." && pwd -P)"
 MAILMAN_STAGE="${MAILMAN_STAGE:-${STAGING_DIR}/mailman2}"
 FETCHED_POSTGREY_WHITELIST_CLIENTS="${FETCHED_POSTGREY_WHITELIST_CLIENTS:-${STAGING_DIR}/fetched/postgrey/whitelist_clients.local}"
 source "${POSTFIXER_SOURCE_ROOT}/bin/postgrey.sh"
+source "${POSTFIXER_SOURCE_ROOT}/bin/spamassassin.sh"
 
 usage() {
     cat <<'EOF_USAGE'
@@ -181,6 +182,9 @@ Review before applying:
     profile. Ubuntu Noble no longer ships every SpamAssassin 3 plugin; disable
     or port unavailable plugins such as Hashcash, and review trusted_networks
     and dns_server entries for retired source-server addresses.
+  - The modular import configures Razor and Pyzor with private target-side
+    state owned by debian-spamd. Keep source identities and caches out of the
+    configuration copy.
 
 Suggested review commands:
   diff -ruN /etc/postfix ${FETCHED_DIR}
@@ -430,6 +434,11 @@ install_modular() {
         install -m 0644 "$FETCHED_POSTGREY_WHITELIST_CLIENTS" \
             "${IMPORT_TARGET}/postgrey/whitelist_clients.local"
         install_postgrey_client_whitelist "${IMPORT_TARGET}/postgrey/whitelist_clients.local"
+    fi
+
+    if command -v spamassassin >/dev/null 2>&1; then
+        configure_spamassassin_network_checks
+        reload_spamassassin_network_checks
     fi
 
     cat > "$manifest" <<EOF_MANIFEST

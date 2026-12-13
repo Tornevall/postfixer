@@ -13,6 +13,7 @@ POSTFIXER_CONFIG_SOURCE="${POSTFIXER_CONFIG_SOURCE:-${ROOT_DIR}/etc-postfixer}"
 POSTFIXER_SAMPLES_DIR="${POSTFIXER_SAMPLES_DIR:-}"
 POSTFIXER_LEGACY_ETC="${POSTFIXER_LEGACY_ETC:-/etc/postfixer}"
 SPAMASSASSIN_DEFAULTS="${SPAMASSASSIN_DEFAULTS:-}"
+source "${BIN_DIR}/spamassassin.sh"
 
 # Preserve shared implementations before overriding them.
 eval "$(declare -f install_courier_from_archive | sed '1s/install_courier_from_archive/postfixer_common_install_courier_from_archive/')"
@@ -366,6 +367,7 @@ postconf_set() {
 
 configure_spamassassin_node() {
     local defaults_file
+    local config_dir="${POSTFIXER_SPAMASSASSIN_CONFIG_DIR:-/etc/spamassassin}"
 
     log "Configuring local SpamAssassin with spamd hosts: ${POSTFIXER_SPAMD_HOSTS}"
 
@@ -386,9 +388,11 @@ configure_spamassassin_node() {
     # Ubuntu Noble's SpamAssassin package does not ship Hashcash.pm, while
     # init.pre may still enable it. Keep the package usable without making
     # Hashcash a prerequisite for the local filter stack.
-    if [[ -f /etc/spamassassin/init.pre ]]; then
-        sed -i -E 's|^[[:space:]]*(loadplugin[[:space:]]+Mail::SpamAssassin::Plugin::Hashcash)|# Postfixer: unavailable on this package: \1|' /etc/spamassassin/init.pre
+    if [[ -f "$config_dir/init.pre" ]]; then
+        sed -i -E 's|^[[:space:]]*(loadplugin[[:space:]]+Mail::SpamAssassin::Plugin::Hashcash)|# Postfixer: unavailable on this package: \1|' "$config_dir/init.pre"
     fi
+
+    configure_spamassassin_network_checks
 
     postconf -M "spamassassin/unix=spamassassin unix - n n - - pipe flags=Rq user=debian-spamd argv=/usr/bin/spamc -f -n 10 -t 120 -d ${POSTFIXER_SPAMD_HOSTS} -e /usr/sbin/sendmail -oi -f \${sender} \${recipient}"
     postconf -P 'smtp/inet/content_filter=spamassassin'

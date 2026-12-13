@@ -827,7 +827,7 @@ This is the complete recommended sequence for replacing an existing mailbox serv
    sudo make check
    ```
 
-6. If custom SpamAssassin rules, SQL preferences, Bayes storage, Razor or Pyzor are used, keep credentials and identities outside Git, link or copy them below `/etc/spamassassin`, and require a clean target-version lint:
+6. Review any custom SpamAssassin rules, SQL preferences and Bayes storage on the target. Installation, `make apply` and `make import-config` configure Razor and Pyzor in private `debian-spamd` directories under `/var/lib/spamassassin`. Retain the target helper state when reapplying configuration and keep Razor reporting identities outside Git. After importing local rules, run `make apply` and verify the target filter:
 
    ```bash
    sudo spamassassin --lint
