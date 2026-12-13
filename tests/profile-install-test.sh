@@ -95,6 +95,9 @@ run_profile_install() {
         export POSTFIXER_ETC="$config_dir"
         export POSTFIXER_CONFIG="${config_dir}/postfixer.conf"
         export SPAMASSASSIN_DEFAULTS="${run_dir}/spamassassin.defaults"
+        export POSTFIXER_SPAMASSASSIN_CONFIG_DIR="${run_dir}/spamassassin"
+        export POSTFIXER_SPAMASSASSIN_STATE_DIR="${run_dir}/spamd-state"
+        mkdir -p "$POSTFIXER_SPAMASSASSIN_CONFIG_DIR" "$POSTFIXER_SPAMASSASSIN_STATE_DIR"
         export TEST_COMMAND_LOG="$log_file"
 
         require_root() { :; }
@@ -127,6 +130,11 @@ run_profile_install() {
         install_required_packages() { printf 'install_required_packages %s\n' "$*" >> "$TEST_COMMAND_LOG"; }
         install_optional_packages() { printf 'install_optional_packages %s\n' "$*" >> "$TEST_COMMAND_LOG"; }
         postconf() { printf 'postconf %s\n' "$*" >> "$TEST_COMMAND_LOG"; }
+        runuser() {
+            [[ "$1 $2 $3" == "-u debian-spamd --" ]] || return 1
+            shift 3
+            "$@"
+        }
         postfix() { printf 'postfix %s\n' "$*" >> "$TEST_COMMAND_LOG"; }
         systemctl() { printf 'systemctl %s\n' "$*" >> "$TEST_COMMAND_LOG"; return 0; }
 
@@ -140,6 +148,12 @@ run_profile_install() {
         sed -n '1,240p' "${run_dir}/stderr.log" >&2
         exit 1
     fi
+
+    local checks="${run_dir}/spamassassin/zz-postfixer-network-checks.cf"
+    assert_log_contains "$checks" "razor_config ${run_dir}/spamd-state/.razor/razor-agent.conf"
+    assert_log_contains "$checks" "pyzor_options --homedir ${run_dir}/spamd-state/.pyzor"
+    [[ "$(stat -c '%a' "${run_dir}/spamd-state/.razor")" == 700 ]] || fail "Razor state is not private"
+    [[ "$(stat -c '%a' "${run_dir}/spamd-state/.pyzor")" == 700 ]] || fail "Pyzor state is not private"
 
     assert_log_contains "$log_file" "configure_saslauthd ${role}"
     assert_log_contains "$log_file" "install_optional_packages curl wget swaks mailgraph rrdtool certbot python3-certbot"
@@ -159,7 +173,7 @@ run_profile_install() {
     assert_log_contains "$log_file" "postconf -P smtp/inet/content_filter=spamassassin"
     assert_log_contains "$log_file" "postconf -P submission/inet/content_filter=spamassassin"
     grep -Fqx 'ENABLED=1' "${run_dir}/spamassassin.defaults" || fail "spamd was not enabled"
-    grep -Fqx 'OPTIONS="--create-prefs --max-children 5 --helper-home-dir -i 127.0.0.1"' "${run_dir}/spamassassin.defaults" || \
+    grep -Fqx 'OPTIONS="--create-prefs --max-children 5 --helper-home-dir -i 127.0.0.1 --default-user=debian-spamd"' "${run_dir}/spamassassin.defaults" || \
         fail "spamd was not restricted to loopback"
 
     if [[ "$role" == inout ]]; then
