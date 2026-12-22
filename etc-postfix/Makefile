@@ -1,14 +1,15 @@
-# Postfix map maintenance for the active server configuration.
+# Postfix map and mail certificate maintenance for the active server configuration.
 # Run as root (or through a narrowly delegated sudo rule).
 
 POSTFIX_DIR := /etc/postfix
+POSTFIXER_INSTALLER ?= /root/postfixer/bin/install.sh
 VIRTUAL_DIR := $(POSTFIX_DIR)/postfixer.d/virtual
 TRANSPORT_MAP := $(POSTFIX_DIR)/postfixer.d/transport
 VIRTUAL_ALIAS_MAP := $(VIRTUAL_DIR)/aliases
 
-.PHONY: all maps aliases virtual transport reload check status help
+.PHONY: all maps aliases virtual transport cert reload check status help
 
-all: maps reload
+all: reload
 
 maps: aliases virtual transport
 
@@ -29,7 +30,10 @@ virtual: $(VIRTUAL_ALIAS_MAP).db
 transport:
 	@if [ -f $(TRANSPORT_MAP) ]; then postmap $(TRANSPORT_MAP); fi
 
-reload: maps
+cert:
+	@bash "$(POSTFIXER_INSTALLER)" --refresh-courier-cert
+
+reload: maps cert
 	@postfix check
 	@systemctl reload postfix.service
 
@@ -48,8 +52,9 @@ status:
 
 help:
 	@printf '%s\n' \
-		'make              - rebuild maps and reload Postfix' \
+		'make              - rebuild maps, refresh Courier TLS and reload Postfix' \
 		'make maps         - rebuild hash maps only' \
-		'make reload       - validate maps and reload Postfix' \
+		'make cert         - refresh Courier TLS from /etc/letsencrypt' \
+		'make reload       - validate maps, refresh Courier TLS and reload Postfix' \
 		'make check        - verify required files and databases' \
 		'make status       - show Postfix status and active map settings'
