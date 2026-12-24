@@ -138,8 +138,8 @@ backup_existing_configuration() {
     local copied=0
 
     for path in \
-        /etc/postfix /etc/courier \
-        /etc/default/saslauthd /etc/default/spamassassin /etc/default/spamd /etc/spamassassin \
+        /etc/postfix /etc/courier /etc/postgrey \
+        /etc/default/postgrey /etc/default/saslauthd /etc/default/spamassassin /etc/default/spamd /etc/spamassassin \
         /etc/pam.d/imap /etc/pam.d/pop3; do
         [[ -e "$path" || -L "$path" ]] || continue
 
@@ -576,6 +576,7 @@ install_atomic_if_changed() {
 
 deploy_courier_certificate() {
     local domain fullchain privkey config_dir bundle changed=0
+    local reload_postfix="${1:-yes}"
 
     domain="$(detect_cert_domain)"
     fullchain="/etc/letsencrypt/live/${domain}/fullchain.pem"
@@ -610,7 +611,7 @@ deploy_courier_certificate() {
     if [[ "$changed" -eq 1 ]]; then
         log "Courier TLS certificate updated for ${domain}"
         restart_courier_services
-        if systemctl is-active --quiet postfix.service 2>/dev/null; then
+        if [[ "$reload_postfix" == yes ]] && systemctl is-active --quiet postfix.service 2>/dev/null; then
             systemctl reload postfix.service
         fi
     else
@@ -744,6 +745,7 @@ maintenance_action() {
             deploy_courier_certificate
             rebuild_postfix_maps
             postfix check
+            restart_spamassassin_network_checks
             systemctl restart opendkim.service
             systemctl reload postfix.service
             ;;
@@ -808,6 +810,12 @@ main() {
             ;;
         --cert)
             maintenance_action cert
+            ;;
+        --refresh-courier-cert)
+            require_root
+            if find_courier_config_dir >/dev/null; then
+                postfixer_common_deploy_courier_certificate no
+            fi
             ;;
         --check)
             maintenance_action check

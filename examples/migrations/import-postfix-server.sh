@@ -23,6 +23,12 @@ POSTFIXER_IMPORT_ROOT="${POSTFIXER_IMPORT_ROOT:-/etc/postfix/postfixer.d/imports
 IMPORT_TARGET="${IMPORT_TARGET:-${POSTFIXER_IMPORT_ROOT}/${MIGRATION_NAME}}"
 SSH_BATCH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=10)
 RSYNC_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10'
+MIGRATION_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+POSTFIXER_SOURCE_ROOT="$(cd -- "${MIGRATION_SCRIPT_DIR}/../.." && pwd -P)"
+MAILMAN_STAGE="${MAILMAN_STAGE:-${STAGING_DIR}/mailman2}"
+FETCHED_POSTGREY_WHITELIST_CLIENTS="${FETCHED_POSTGREY_WHITELIST_CLIENTS:-${STAGING_DIR}/fetched/postgrey/whitelist_clients.local}"
+source "${POSTFIXER_SOURCE_ROOT}/bin/postgrey.sh"
+source "${POSTFIXER_SOURCE_ROOT}/bin/spamassassin.sh"
 
 usage() {
     cat <<'EOF_USAGE'
@@ -35,9 +41,21 @@ Usage:
   examples/migrations/import-postfix-server.sh --configure-legacy-submission
   examples/migrations/import-postfix-server.sh --diff-local
   examples/migrations/import-postfix-server.sh --install-modular
+  examples/migrations/import-postfix-server.sh --fetch-mailman
+  examples/migrations/import-postfix-server.sh --plan-mailman
+  examples/migrations/import-postfix-server.sh --import-mailman
 
 Actions:
-  --fetch           Rsync REMOTE:/etc/postfix into a staging directory outside Git.
+  --fetch-mailman   Stage Mailman 2 list configs, memberships and all archives.
+                    No deletion, execution of legacy pickle, or publication.
+  --plan-mailman    Inventory staged lists/archives without reading pickle data.
+  --import-mailman  Import one explicitly selected list and its mbox into the
+                    optional Mailman 3 Suite, held and private for review.
+                    Requires MAILMAN_LIST, MAILMAN_IMPORT_CONFIRM=reviewed and
+                    MAILMAN_SOURCE_FROZEN=yes. Never starts list delivery.
+  --fetch           Rsync REMOTE:/etc/postfix and copy the dereferenced Postgrey
+                    local client whitelist into a staging directory outside Git.
+                    Set IMPORT_MAILMAN=yes to also fetch list/archive data.
   --fetch-maildir-users
                     Find every remote REMOTE_HOME_ROOT/*/Maildir and export only
                     matching passwd/shadow entries into staging, mode 0600.
@@ -63,6 +81,8 @@ Defaults:
   TARGET_HOME_ROOT=/home
   STAGING_DIR=/root/postfixer-migration/postfix-import
   IMPORT_TARGET=/etc/postfix/postfixer.d/imports/postfix-import
+  MAILMAN_STAGE=STAGING_DIR/mailman2
+  MAILMAN_LIST=old-list-name (only needed for --import-mailman)
 
 Examples:
   REMOTE=root@old-mail.example.com ./examples/migrations/import-postfix-server.sh --fetch
@@ -86,6 +106,10 @@ Notes:
   Shadow exports are sensitive and are intentionally written outside Git.
   Account authentication is not changed by --fetch-maildir-users alone. Review
   the staged files before using --install-account-auth.
+
+  Mailman is a separate workload: Postfix and Maildir migration do not migrate
+  its memberships, list configuration, mbox archives or Pipermail HTML.
+  Use --fetch-mailman and --plan-mailman even when no Mailman runtime is installed.
 EOF_USAGE
 }
 
@@ -139,6 +163,9 @@ Modular import target:
   ${IMPORT_TARGET}
 
 Review before applying:
+  - Mailman is separate from Postfix/Maildirs. Use IMPORT_MAILMAN=yes when
+    fetching, or run --fetch-mailman and --plan-mailman explicitly. Import
+    selected lists with --import-mailman after the optional runtime is installed.
   - main.cf may contain old node identity and should not be copied blindly.
   - master.cf may contain site-specific services such as extra SMTP ports.
   - mynetworks should point to /etc/postfix/postfixer.d/networks on new installations.
@@ -149,10 +176,15 @@ Review before applying:
     installer reapplies opendkim:opendkim ownership and mode 0600.
   - Run make check after the DKIM permission repair; it fails closed on unsafe
     private-key or table permissions before production cutover.
+  - Postgrey client whitelist additions are staged separately at
+    ${FETCHED_POSTGREY_WHITELIST_CLIENTS}. Existing target rules and symlinks win.
   - Run spamassassin --lint on the target after importing any local SpamAssassin
     profile. Ubuntu Noble no longer ships every SpamAssassin 3 plugin; disable
     or port unavailable plugins such as Hashcash, and review trusted_networks
     and dns_server entries for retired source-server addresses.
+  - The modular import configures Razor and Pyzor with private target-side
+    state owned by debian-spamd. Keep source identities and caches out of the
+    configuration copy.
 
 Suggested review commands:
   diff -ruN /etc/postfix ${FETCHED_DIR}
@@ -172,7 +204,29 @@ fetch_remote_postfix() {
         --exclude 'prng_exch' \
         "${REMOTE}:${REMOTE_POSTFIX_DIR}/" \
         "${FETCHED_DIR}/"
+    # Read through an active symlink but never reproduce its site-specific path.
+    local postgrey_temporary
+    mkdir -p "$(dirname "$FETCHED_POSTGREY_WHITELIST_CLIENTS")"
+    postgrey_temporary="$(mktemp "${FETCHED_POSTGREY_WHITELIST_CLIENTS}.XXXXXX")"
+    if ! ssh "${SSH_BATCH_OPTIONS[@]}" "$REMOTE" 'set -e
+        if [ -f /etc/postgrey/whitelist_clients.local ]; then
+            cat /etc/postgrey/whitelist_clients.local
+        fi' > "$postgrey_temporary"; then
+        rm -f "$postgrey_temporary"
+        die "Could not fetch source Postgrey client whitelist; staging is incomplete."
+    fi
+    if [[ -s "$postgrey_temporary" ]]; then
+        mv -f "$postgrey_temporary" "$FETCHED_POSTGREY_WHITELIST_CLIENTS"
+        chmod 0600 "$FETCHED_POSTGREY_WHITELIST_CLIENTS"
+    else
+        rm -f "$postgrey_temporary" "$FETCHED_POSTGREY_WHITELIST_CLIENTS"
+        warn "No source Postgrey client whitelist found."
+    fi
     write_report
+    if [[ "${IMPORT_MAILMAN:-no}" == yes ]]; then
+        REMOTE="$REMOTE" MAILMAN_STAGE="$MAILMAN_STAGE" bash "${POSTFIXER_SOURCE_ROOT}/bin/mailman3-fetch.sh"
+        python3 "${POSTFIXER_SOURCE_ROOT}/bin/mailman3-migrate.py" plan --stage "$MAILMAN_STAGE" > "${STAGING_DIR}/mailman-plan.json"
+    fi
     log "Fetched Postfix tree to ${FETCHED_DIR}"
 }
 
@@ -375,6 +429,18 @@ install_modular() {
         find "${IMPORT_TARGET}/virtual" -type f -exec chmod 0640 {} +
     fi
 
+    if [[ -f "$FETCHED_POSTGREY_WHITELIST_CLIENTS" ]]; then
+        install -d -m 0750 "${IMPORT_TARGET}/postgrey"
+        install -m 0644 "$FETCHED_POSTGREY_WHITELIST_CLIENTS" \
+            "${IMPORT_TARGET}/postgrey/whitelist_clients.local"
+        install_postgrey_client_whitelist "${IMPORT_TARGET}/postgrey/whitelist_clients.local"
+    fi
+
+    if command -v spamassassin >/dev/null 2>&1; then
+        configure_spamassassin_network_checks
+        restart_spamassassin_network_checks
+    fi
+
     cat > "$manifest" <<EOF_MANIFEST
 Postfixer modular import: ${MIGRATION_NAME}
 
@@ -390,6 +456,11 @@ explicit main.cf map reference. Common managed destinations are:
   transport routes    /etc/postfix/postfixer.d/transport
   local domains       /etc/postfix/postfixer.d/local-domains
 
+Postgrey client whitelist additions, when available, are included below
+postgrey/whitelist_clients.local. A missing active local whitelist is installed
+under /etc/postgrey. Existing regular files and symlinks are preserved; review
+differences against the imported copy. Restart Postgrey after activating changes.
+
 Run postmap for hash: maps after editing, then run make check and make reload
 from the Postfixer checkout. Never activate imported credentials, private keys,
 main.cf or master.cf without a manual security review.
@@ -403,6 +474,18 @@ EOF_MANIFEST
 
 main() {
     case "${1:-}" in
+        --fetch-mailman)
+            require_root
+            REMOTE="$REMOTE" MAILMAN_STAGE="$MAILMAN_STAGE" bash "${POSTFIXER_SOURCE_ROOT}/bin/mailman3-fetch.sh"
+            ;;
+        --plan-mailman)
+            require_root
+            python3 "${POSTFIXER_SOURCE_ROOT}/bin/mailman3-migrate.py" plan --stage "$MAILMAN_STAGE"
+            ;;
+        --import-mailman)
+            require_root
+            python3 "${POSTFIXER_SOURCE_ROOT}/bin/mailman3-migrate.py" import --stage "$MAILMAN_STAGE" --list "${MAILMAN_LIST:-}"
+            ;;
         --fetch)
             fetch_remote_postfix
             ;;
